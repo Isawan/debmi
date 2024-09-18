@@ -1,0 +1,3 @@
+use debmi;
+
+fn main() {}
