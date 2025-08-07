@@ -4,6 +4,7 @@
 
 use core::arch;
 
+use super::generic::{attribute, list, multi_line_value, simple_value};
 use super::types::{MD5Sum, Sha256Sum};
 use chrono::{DateTime, Utc};
 use hex::FromHex;
@@ -11,7 +12,8 @@ use nom::{
     branch::alt,
     bytes::complete::{tag, tag_no_case, take_until1, take_while1},
     character::complete::{
-        self, alphanumeric1, anychar, hex_digit1, line_ending, not_line_ending, space0, space1,
+        self, alphanumeric1, anychar, hex_digit1, line_ending, newline, not_line_ending, space0,
+        space1,
     },
     combinator::{map, map_res, opt, recognize},
     error::ParseError,
@@ -59,63 +61,25 @@ fn non_space(input: &str) -> IResult<&str, &str> {
     input.split_at_position_complete(char::is_whitespace)
 }
 
-fn space_separated_list(input: &str) -> IResult<&str, Vec<&str>> {
-    separated_list1(space1, non_space)(input)
-}
-
-fn single_line_value(input: &str) -> IResult<&str, &str> {
-    terminated(not_line_ending, opt(line_ending))(input)
-}
-
-fn multi_line_value<'a, F, O, E: ParseError<&'a str>>(
-    item_parser: F,
-) -> impl Fn(&'a str) -> IResult<&'a str, Vec<O>, E>
-where
-    F: Fn(&'a str) -> IResult<&'a str, O, E> + Copy + 'a,
-{
-    move |input| {
-        delimited(
-            pair(line_ending, space1),
-            separated_list1(pair(line_ending, space1), item_parser),
-            opt(line_ending),
-        )(input)
-    }
-}
-
 fn key<'a: 'b, 'b>(k: &'a str) -> impl Fn(&'b str) -> IResult<&'b str, &'b str> {
     move |input| terminated(tag_no_case(k), pair(tag(":"), space0))(input)
 }
 
 fn suite(input: &str) -> IResult<&str, ReleaseAttribute> {
-    map(
-        preceded(key("Suite"), single_line_value),
-        ReleaseAttribute::Suite,
-    )(input)
+    attribute("suite", simple_value.map(ReleaseAttribute::Suite))(input)
 }
 
 fn architectures(input: &str) -> IResult<&str, ReleaseAttribute> {
-    map(
-        preceded(
-            key("Architectures"),
-            single_line_value.and_then(space_separated_list),
-        ),
-        ReleaseAttribute::Architectures,
-    )(input)
+    attribute("architectures", list.map(ReleaseAttribute::Architectures))(input)
 }
 
 fn components(input: &str) -> IResult<&str, ReleaseAttribute> {
-    map(
-        preceded(
-            key("Components"),
-            single_line_value.and_then(space_separated_list),
-        ),
-        ReleaseAttribute::Components,
-    )(input)
+    attribute("components", list.map(ReleaseAttribute::Components))(input)
 }
 
 fn generic(input: &str) -> IResult<&str, ReleaseAttribute> {
     map(
-        separated_pair(take_until1(":"), tag(":"), single_line_value),
+        separated_pair(take_until1(":"), tag(":"), simple_value),
         |(k, v)| ReleaseAttribute::Generic(k, v),
     )(input)
 }
@@ -214,6 +178,23 @@ mod tests {
     fn test_architectures() {
         let input =
             "Architectures: all amd64 arm64 armel armhf i386 mips64el mipsel ppc64el s390x\n";
+        let result = super::architectures(input);
+        assert_eq!(
+            result,
+            Ok((
+                "",
+                ReleaseAttribute::Architectures(vec![
+                    "all", "amd64", "arm64", "armel", "armhf", "i386", "mips64el", "mipsel",
+                    "ppc64el", "s390x"
+                ])
+            ))
+        );
+    }
+
+    #[test]
+    fn test_architectures_over_multiple_lines() {
+        let input =
+            "Architectures: all amd64 arm64 armel armhf i386\n mips64el mipsel ppc64el s390x\n";
         let result = super::architectures(input);
         assert_eq!(
             result,
